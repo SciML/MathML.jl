@@ -119,55 +119,107 @@ end
 
 function custom_root(x)
     length(x) == 1 && return sqrt(x...)
-    degree, radicand = x
-    if degree isa Num
-        value = Symbolics.value(degree)
-        if !(value isa Number)
-            return radicand isa Real ? _deferred_root(radicand, degree) :
-                _deferred_complex_root(Symbolics.unwrap(radicand), degree)
-        end
-        degree = value
+    degree, radicand = _root_operand.(x)
+    degree_value = Symbolics.value(degree)
+    if degree_value isa Number
+        _check_root_degree(degree_value)
+        isone(degree_value) && return radicand
+        Symbolics.value(radicand) isa Number && return _root_with_degree(radicand, degree)
     end
-    return _root_with_degree(radicand, degree)
+    if radicand isa Real && degree isa Real
+        return _root_with_degree(radicand, degree)
+    end
+    r, i = reim(radicand)
+    a, b = reim(degree isa Complex && !(degree_value isa Number) ? 1 / degree : _root_exponent(degree))
+    return complex(_complex_power_component(real, r, i, a, b), _complex_power_component(imag, r, i, a, b))
 end
+
+function _root_operand(operand)
+    value = Symbolics.value(operand)
+    return value isa Number ? value : Symbolics.wrap(value)
+end
+
+_is_odd_degree(degree) = degree isa Real && isinteger(degree) && isodd(degree)
 
 function _root_with_degree(radicand, degree)
     exponent = _root_exponent(degree)
-    if radicand isa Real && degree isa Real && isinteger(degree) && isodd(degree)
+    if radicand isa Real && _is_odd_degree(degree)
         degree == 3 && return cbrt(radicand)
         return ifelse(signbit(radicand), -1, 1) * abs(radicand)^exponent
     end
     return radicand^exponent
 end
 
-function _root_exponent(degree)
+function _check_root_degree(degree)
     iszero(degree) && throw(DomainError(degree, "root degree must be nonzero"))
+    return
+end
+
+function _root_exponent(degree)
+    _check_root_degree(degree)
     return 1 / degree
 end
 
-# A symbolic degree needs a runtime check before selecting the real root branch.
-_deferred_root(radicand, degree) = _root_with_degree(radicand, degree)
-_deferred_complex_root(radicand, degree) = radicand^_root_exponent(degree)
-Symbolics.@register_symbolic _deferred_root(radicand, degree)
-Symbolics.@register_symbolic _deferred_complex_root(radicand::Number, degree)::Complex{Real}
+function _root_derivative_base(radicand, degree)
+    if radicand isa Real && degree isa Real
+        _is_odd_degree(degree) && return abs(radicand)
+        exponent = _root_exponent(degree)
+        if radicand < 0 && isfinite(exponent) && !isinteger(exponent)
+            throw(DomainError(radicand, "negative real radicand requires an odd integer degree or an integer exponent"))
+        end
+    end
+    return radicand
+end
 
-Symbolics.@register_derivative _deferred_root(radicand, degree) 1 begin
-    # At zero, use the derivative of the power directly to avoid a zero divisor.
-    at_zero = radicand == 0
-    ifelse(
-        at_zero,
-        abs(radicand)^(1 / degree - 1),
-        _deferred_root(radicand, degree) / ifelse(at_zero, 1.0, radicand)
-    ) / degree
+# Keep domain checks and the choice of real or complex power at evaluation time.
+Symbolics.@register_symbolic _root_with_degree(radicand, degree)
+Symbolics.@register_symbolic _root_exponent(degree)
+Symbolics.@register_symbolic _root_derivative_base(radicand, degree)
+
+Symbolics.@register_derivative _root_exponent(degree) 1 (-1 / degree^2)
+Symbolics.@register_derivative _root_derivative_base(radicand, degree) 1 begin
+    ifelse(radicand == _root_derivative_base(radicand, degree), 1, -1)
 end
-Symbolics.@register_derivative _deferred_root(radicand, degree) 2 begin
-    -_deferred_root(radicand, degree) * log(ifelse(radicand == 0, 1.0, radicand)) / degree^2
+Symbolics.@register_derivative _root_derivative_base(radicand, degree) 2 Symbolics.unwrap(Num(0))
+Symbolics.@register_derivative _root_with_degree(radicand, degree) 1 begin
+    # Using the lower power directly avoids overflowing or underflowing the root first.
+    exponent = _root_exponent(degree)
+    exponent * _root_derivative_base(radicand, degree)^(exponent - 1)
 end
-Symbolics.@register_derivative _deferred_complex_root(radicand, degree) 1 begin
-    _deferred_complex_root(radicand, degree) / (degree * radicand)
+Symbolics.@register_derivative _root_with_degree(radicand, degree) 2 begin
+    -_root_with_degree(radicand, degree) * log(ifelse(radicand == 0, 1.0, radicand)) / degree^2
 end
-Symbolics.@register_derivative _deferred_complex_root(radicand, degree) 2 begin
-    -_deferred_complex_root(radicand, degree) * log(radicand) / degree^2
+
+# Symbolics differentiates the real and imaginary outputs as scalar operations.
+function _complex_power_component(component, r, i, a, b)
+    return component(complex(r, i)^complex(a, b))
+end
+Symbolics.@register_symbolic _complex_power_component(component::Function, r, i, a, b)
+
+function _scaled_power_component(component, r, i, a, b, scale_real, scale_imag)
+    power_real = _complex_power_component(real, r, i, a, b)
+    power_imag = _complex_power_component(imag, r, i, a, b)
+    return Symbolics.value(component) === real ?
+        scale_real * power_real - scale_imag * power_imag :
+        scale_real * power_imag + scale_imag * power_real
+end
+
+function _log_radius(r, i)
+    radius = hypot(r, i)
+    return log(ifelse(radius == 0, 1, radius))
+end
+
+Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 2 begin
+    _scaled_power_component(component, r, i, a - 1, b, a, b)
+end
+Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 3 begin
+    _scaled_power_component(component, r, i, a - 1, b, -b, a)
+end
+Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 4 begin
+    _scaled_power_component(component, r, i, a, b, _log_radius(r, i), atan(i, r))
+end
+Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 5 begin
+    _scaled_power_component(component, r, i, a, b, -atan(i, r), _log_radius(r, i))
 end
 
 "ensure theres only one independent variable, returns false if more than one iv"
