@@ -174,12 +174,12 @@ end
           <otherwise><cn>4</cn></otherwise>
         </piecewise>
       </degree>
-      <cn>16</cn>
+      <cn>4096</cn>
     </apply>
     """
     root = MathML.parse_str(str)
-    @test Symbolics.value(substitute(root, Dict(x => 1.0); fold = Val(true))) ≈ cbrt(16.0)
-    @test Symbolics.value(substitute(root, Dict(x => -1.0); fold = Val(true))) ≈ 2.0
+    @test Symbolics.value(substitute(root, Dict(x => 1.0); fold = Val(true))) ≈ 16.0
+    @test Symbolics.value(substitute(root, Dict(x => -1.0); fold = Val(true))) ≈ 8.0
 end
 
 @testset "Piecewise radicand" begin
@@ -211,7 +211,8 @@ end
     for degree in (3, 5)
         root = MathML.parse_str("<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>")
         compiled = build_function(root, x; expression = Val(false))
-        @test compiled(-8.0 + 0.0im) ≈ complex(-8.0)^(1 / degree)
+        expected = exp(log(8.0) / degree) * complex(cospi(1 / degree), sinpi(1 / degree))
+        @test compiled(-8.0 + 0.0im) ≈ expected
     end
 
     fourth = MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><ci>x</ci></apply>")
@@ -261,6 +262,73 @@ end
     derivative = expand_derivatives(MathML.parse_str(str))
     @test Symbolics.value(substitute(derivative, Dict(x => 0.0, y => 0.5); fold = Val(true))) ≈ 2im
     @test build_function(derivative, x, y; expression = Val(false))(0.0, 0.5) ≈ 2im
+end
+
+@testset "Root with symbolic complex degree" begin
+    str = """
+    <apply><root/>
+      <degree>
+        <apply><times/><ci>y</ci><cn type="complex-cartesian">0<sep/>1</cn></apply>
+      </degree>
+      <cn>2</cn>
+    </apply>
+    """
+    root = MathML.parse_str(str)
+    compiled = build_function(root, y; expression = Val(false))
+    @test_throws DomainError substitute(root, Dict(y => 0.0); fold = Val(true))
+    @test_throws DomainError compiled(0.0)
+    @test compiled(1.0) ≈ complex(cos(log(2.0)), -sin(log(2.0)))
+    derivative = expand_derivatives(Differential(y)(root))
+    @test build_function(derivative, y; expression = Val(false))(1.0) ≈
+        log(2.0) * complex(sin(log(2.0)), cos(log(2.0)))
+end
+
+@testset "Odd roots at the minimum signed integer" begin
+    radicand = typemin(Int)
+    magnitude = -BigFloat(radicand)
+    fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
+    @test build_function(fifth, x; expression = Val(false))(radicand) ≈ Float64(-magnitude^(1 // 5))
+
+    str = """
+    <apply><diff/>
+      <bvar><ci>x</ci></bvar>
+      <apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>
+    </apply>
+    """
+    derivative = expand_derivatives(MathML.parse_str(str))
+    @test build_function(derivative, x; expression = Val(false))(radicand) ≈ Float64(magnitude^(-2 // 3) / 3)
+end
+
+@testset "Root derivative at large degrees" begin
+    str = """
+    <apply><diff/>
+      <bvar><ci>y</ci></bvar>
+      <apply><root/><degree><ci>y</ci></degree><cn>4</cn></apply>
+    </apply>
+    """
+    real_derivative = expand_derivatives(MathML.parse_str(str))
+    complex_derivative = expand_derivatives(
+        MathML.parse_str(replace(str, "<cn>4</cn>" => """<cn type="complex-cartesian">0<sep/>1</cn>"""))
+    )
+    real_compiled = build_function(real_derivative, y; expression = Val(false))
+    complex_compiled = build_function(complex_derivative, y; expression = Val(false))
+    for degree in (typemax(Int), 1.0e155)
+        squared_degree = BigFloat(degree)^2
+        @test real_compiled(degree) ≈ Float64(-log(big(4)) / squared_degree)
+        @test complex_compiled(degree) ≈ Float64(-big(π) / (2 * squared_degree)) * im
+    end
+end
+
+@testset "Native symbolic fixed roots" begin
+    reciprocal = MathML.parse_str("<apply><root/><degree><cn>-1</cn></degree><ci>x</ci></apply>")
+    @test isequal(simplify(x * reciprocal), 1)
+
+    square_root = MathML.parse_str("<apply><root/><degree><cn>2</cn></degree><ci>x</ci></apply>")
+    @test Symbolics.operation(Symbolics.unwrap(square_root)) === sqrt
+    solutions = Symbolics.symbolic_solve(square_root ~ 2, x)
+    @test solutions !== nothing && isequal(Symbolics.value.(solutions), [4])
+    @test_throws DomainError substitute(square_root, Dict(x => -16.0); fold = Val(true))
+    @test_throws DomainError build_function(square_root, x; expression = Val(false))(-16.0)
 end
 
 #
