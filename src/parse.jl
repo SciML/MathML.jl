@@ -222,9 +222,15 @@ end
 
 Parse a MathML `<apply>` element into a Symbolics expression.
 
-`<root/>` computes a square root when `<degree>` is omitted. An odd integer
-degree gives the real root of a real radicand, including negative values.
-Explicit degrees on complex radicands use the principal complex power.
+`<root/>` computes a square root when `<degree>` is omitted. With explicit
+degree `d`, it raises the radicand to the reciprocal exponent `1 / d`.
+An odd integer degree gives the real root of a real radicand, including
+negative values. Complex inputs use the principal complex power. Use
+`<power/>` to raise a base to the supplied exponent directly.
+
+With an explicit degree, a zero degree or a real root outside the real
+domain gives `NaN`, including during symbolic substitution and generated
+evaluation. This lets an inactive piecewise branch be discarded.
 
 # Arguments
 
@@ -238,8 +244,6 @@ The result of applying the represented operation to recursively parsed operands.
 # Errors
 
 Throws an error when `node` is not an `<apply>` element or its operation is unsupported.
-A zero root degree or a negative real radicand with an even integer degree
-throws a `DomainError` when evaluated.
 
 # Examples
 

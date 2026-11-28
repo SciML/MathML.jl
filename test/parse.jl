@@ -134,15 +134,15 @@ str = "<apply><root/><ci>x</ci></apply>"
     @test MathML.parse_str(cube) ≈ -2.0
     fifth = "<apply><root/><degree><cn>5</cn></degree><cn>-32</cn></apply>"
     @test MathML.parse_str(fifth) ≈ -2.0
-    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>")
-    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>0.5</cn></apply>")
-    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>2</cn></apply>")
+    @test isnan(MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>"))
+    @test isnan(MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>0.5</cn></apply>"))
+    @test isnan(MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>2</cn></apply>"))
 
     complex_cube = """<apply><root/><degree><cn>3</cn></degree><cn type="complex-cartesian">-8<sep/>0</cn></apply>"""
     @test MathML.parse_str(complex_cube) ≈ 1 + sqrt(3) * im
     complex_root = MathML.parse_str(replace(complex_cube, "<cn>3</cn>" => "<ci>y</ci>"))
     @test Symbolics.value(substitute(complex_root, Dict(y => 3.0); fold = Val(true))) ≈ 1 + sqrt(3) * im
-    @test_throws DomainError substitute(complex_root, Dict(y => 0.0); fold = Val(true))
+    @test isnan(Symbolics.value(substitute(complex_root, Dict(y => 0.0); fold = Val(true))))
 
     fixed_cube = MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>")
     fixed_fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
@@ -151,8 +151,8 @@ str = "<apply><root/><ci>x</ci></apply>"
     @test Symbolics.value(substitute(fixed_fifth, Dict(x => -32.0); fold = Val(true))) ≈ -2.0
     @test Symbolics.value(substitute(symbolic_root, Dict(x => -8.0, y => 3.0); fold = Val(true))) ≈ -2.0
     @test build_function(symbolic_root, x, y; expression = Val(false))(-8.0, 3.0) ≈ -2.0
-    @test_throws DomainError substitute(symbolic_root, Dict(x => -8.0, y => 4.0); fold = Val(true))
-    @test_throws DomainError substitute(symbolic_root, Dict(x => 2.0, y => 0.0); fold = Val(true))
+    @test isnan(Symbolics.value(substitute(symbolic_root, Dict(x => -8.0, y => 4.0); fold = Val(true))))
+    @test isnan(Symbolics.value(substitute(symbolic_root, Dict(x => 2.0, y => 0.0); fold = Val(true))))
 
     str = """
     <apply><diff/>
@@ -216,9 +216,9 @@ end
     end
 
     fourth = MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><ci>x</ci></apply>")
-    @test_throws DomainError substitute(fourth, Dict(x => -16.0); fold = Val(true))
+    @test isnan(Symbolics.value(substitute(fourth, Dict(x => -16.0); fold = Val(true))))
     compiled = build_function(fourth, x; expression = Val(false))
-    @test_throws DomainError compiled(-16.0)
+    @test isnan(compiled(-16.0))
     @test compiled(16.0) ≈ 2.0
 end
 
@@ -235,6 +235,12 @@ end
         @test Symbolics.value(substitute(derivative, Dict(x => radicand, y => 0.5); fold = Val(true))) ≈ 2 * radicand
         @test compiled(radicand, 0.5) ≈ 2 * radicand
     end
+
+    radicand, degree = 1.0e-310, 1.0e20
+    exponent = inv(BigFloat(degree))
+    expected = Float64(exponent * BigFloat(radicand)^(exponent - 1))
+    @test Symbolics.value(substitute(derivative, Dict(x => radicand, y => degree); fold = Val(true))) ≈ expected
+    @test compiled(radicand, degree) ≈ expected
 end
 
 @testset "Complex root derivative with respect to degree" begin
@@ -275,8 +281,8 @@ end
     """
     root = MathML.parse_str(str)
     compiled = build_function(root, y; expression = Val(false))
-    @test_throws DomainError substitute(root, Dict(y => 0.0); fold = Val(true))
-    @test_throws DomainError compiled(0.0)
+    @test isnan(Symbolics.value(substitute(root, Dict(y => 0.0); fold = Val(true))))
+    @test isnan(compiled(0.0))
     @test compiled(1.0) ≈ complex(cos(log(2.0)), -sin(log(2.0)))
     derivative = expand_derivatives(Differential(y)(root))
     @test build_function(derivative, y; expression = Val(false))(1.0) ≈
@@ -327,8 +333,51 @@ end
     @test Symbolics.operation(Symbolics.unwrap(square_root)) === sqrt
     solutions = Symbolics.symbolic_solve(square_root ~ 2, x)
     @test solutions !== nothing && isequal(Symbolics.value.(solutions), [4])
-    @test_throws DomainError substitute(square_root, Dict(x => -16.0); fold = Val(true))
-    @test_throws DomainError build_function(square_root, x; expression = Val(false))(-16.0)
+    @test isnan(Symbolics.value(substitute(square_root, Dict(x => -16.0); fold = Val(true))))
+    @test isnan(build_function(square_root, x; expression = Val(false))(-16.0))
+end
+
+@testset "Roots in inactive piecewise branches" begin
+    str = """
+    <piecewise>
+      <piece>
+        <apply><root/><degree><cn>2</cn></degree><ci>x</ci></apply>
+        <apply><gt/><ci>x</ci><cn>0</cn></apply>
+      </piece>
+      <otherwise><cn>0</cn></otherwise>
+    </piecewise>
+    """
+    expr = MathML.parse_str(str)
+    @test Symbolics.value(substitute(expr, Dict(x => -1.0); fold = Val(true))) == 0.0
+    compiled = build_function(expr, x; expression = Val(false), cse = true)
+    @test compiled(-1.0) == 0.0
+    @test compiled(4.0) == 2.0
+
+    literal = replace(str, "<ci>x</ci>" => "<cn>-1</cn>")
+    @test MathML.parse_str(literal) == 0.0
+    @test MathML.parse_str(replace(literal, "<degree><cn>2" => "<degree><cn>0")) == 0.0
+end
+
+@testset "Complex degree supplied at evaluation" begin
+    root = MathML.parse_str(
+        """
+        <apply><root/>
+          <degree><ci>y</ci></degree>
+          <cn type="complex-cartesian">0<sep/>1</cn>
+        </apply>
+        """
+    )
+    degree = 1 + im
+    expected = exp(π / 4) * cis(π / 4)
+    @test Symbolics.value(substitute(root, Dict(y => degree); fold = Val(true))) ≈ expected
+    @test build_function(root, y; expression = Val(false))(degree) ≈ expected
+end
+
+@testset "Symbolic solve for the root degree" begin
+    root = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><cn>2</cn></apply>")
+    solutions = Symbolics.symbolic_solve(root ~ 4, y)
+    @test solutions !== nothing &&
+        isequal(Symbolics.value.(substitute.(solutions, Ref(Dict()); fold = Val(true))), [0.5])
 end
 
 #

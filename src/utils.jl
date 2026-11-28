@@ -121,16 +121,20 @@ function custom_root(x)
     length(x) == 1 && return sqrt(x...)
     degree, radicand = _root_operand.(x)
     degree_value = Symbolics.value(degree)
+    radicand_value = Symbolics.value(radicand)
     if degree_value isa Number
-        _check_root_degree(degree_value)
         isone(degree_value) && return radicand
         if degree_value isa Real && radicand isa Real
             degree_value == -1 && return inv(radicand)
-            degree_value == 2 && return sqrt(_square_root_radicand(radicand))
+            degree_value == 2 && return sqrt(_nonnegative_or_nan(radicand))
         end
-        Symbolics.value(radicand) isa Number && return _root_with_degree(radicand, degree)
+        radicand_value isa Number && return _root_with_degree(radicand, degree)
     end
     if radicand isa Real && degree isa Real
+        # Keep a solvable power for positive constants that cannot mask a NaN exponent.
+        if radicand_value isa Real && 0 < radicand_value < Inf && !isone(radicand_value)
+            return radicand^_root_exponent(degree)
+        end
         return _root_with_degree(radicand, degree)
     end
     r, i = reim(radicand)
@@ -147,15 +151,22 @@ _is_odd_degree(degree) = degree isa Real && isinteger(degree) && isodd(degree)
 _root_magnitude(radicand) = abs(radicand)
 _root_magnitude(radicand::Signed) = abs(widen(radicand))
 
-# Generated sqrt uses NaNMath. Check the input while keeping sqrt visible to the solver.
-function _square_root_radicand(radicand)
-    radicand isa Real && radicand < 0 &&
-        throw(DomainError(radicand, "square root requires a nonnegative real radicand"))
-    return radicand
+# Match generated sqrt and log during eager evaluation and constant folding.
+_nonnegative_or_nan(x) = x isa Real && x < 0 ? NaN : x
+Symbolics.@register_symbolic _nonnegative_or_nan(x)
+Symbolics.@register_derivative _nonnegative_or_nan(x) 1 Symbolics.unwrap(Num(1))
+Symbolics.left_inverse(::typeof(_nonnegative_or_nan)) = identity
+
+_root_nan(radicand, exponent) = radicand isa Complex || exponent isa Complex ? complex(NaN, NaN) : NaN
+_outside_real_power(radicand, exponent) =
+    radicand isa Real && exponent isa Real && radicand < 0 && !isinteger(exponent)
+
+function _root_power(radicand, exponent)
+    if isnan(exponent) || _outside_real_power(radicand, exponent)
+        return _root_nan(radicand, exponent)
+    end
+    return radicand^exponent
 end
-Symbolics.@register_symbolic _square_root_radicand(radicand)
-Symbolics.@register_derivative _square_root_radicand(radicand) 1 Symbolics.unwrap(Num(1))
-Symbolics.left_inverse(::typeof(_square_root_radicand)) = identity
 
 function _root_with_degree(radicand, degree)
     exponent = _root_exponent(degree)
@@ -163,17 +174,11 @@ function _root_with_degree(radicand, degree)
         degree == 3 && return cbrt(radicand)
         return ifelse(signbit(radicand), -1, 1) * _root_magnitude(radicand)^exponent
     end
-    return radicand^exponent
-end
-
-function _check_root_degree(degree)
-    iszero(degree) && throw(DomainError(degree, "root degree must be nonzero"))
-    return
+    return _root_power(radicand, exponent)
 end
 
 function _root_exponent(degree)
-    _check_root_degree(degree)
-    return 1 / degree
+    return iszero(degree) ? _root_nan(degree, degree) : 1 / degree
 end
 
 function _root_exponent(degree::Complex{Num})
@@ -182,20 +187,25 @@ function _root_exponent(degree::Complex{Num})
 end
 
 function _root_derivative_base(radicand, degree)
-    if radicand isa Real && degree isa Real
-        _is_odd_degree(degree) && return _root_magnitude(radicand)
-        exponent = _root_exponent(degree)
-        if radicand < 0 && isfinite(exponent) && !isinteger(exponent)
-            throw(DomainError(radicand, "negative real radicand requires an odd integer degree or an integer exponent"))
-        end
-    end
+    radicand isa Real && _is_odd_degree(degree) && return _root_magnitude(radicand)
+    _outside_real_power(radicand, _root_exponent(degree)) && return NaN
     return radicand
 end
 
-# Keep domain checks and the choice of real or complex power at evaluation time.
+function _scaled_root_power(base, exponent, scale)
+    power = _root_power(base, exponent)
+    if power isa Real && scale isa Real && isinf(power) && isfinite(scale) && 0 < base < Inf
+        return copysign(exp(log(abs(scale)) + exponent * log(base)), scale)
+    end
+    return scale * power
+end
+
+# Choose real or complex power once the numeric inputs are available.
 Symbolics.@register_symbolic _root_with_degree(radicand, degree)
 Symbolics.@register_symbolic _root_exponent(degree)
 Symbolics.@register_symbolic _root_derivative_base(radicand, degree)
+Symbolics.@register_symbolic _scaled_root_power(base, exponent, scale)
+Symbolics.left_inverse(::typeof(_root_exponent)) = inv
 
 # Reuse the numeric reciprocal so Symbolics cannot combine the divisions into degree^2.
 Symbolics.@register_derivative _root_exponent(degree) 1 (-_root_exponent(degree) / degree)
@@ -203,19 +213,30 @@ Symbolics.@register_derivative _root_derivative_base(radicand, degree) 1 begin
     ifelse(radicand == _root_derivative_base(radicand, degree), 1, -1)
 end
 Symbolics.@register_derivative _root_derivative_base(radicand, degree) 2 Symbolics.unwrap(Num(0))
+Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 1 begin
+    _scaled_root_power(base, exponent - 1, scale * exponent)
+end
+Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 2 begin
+    _scaled_root_power(base, exponent, scale * log(_nonnegative_or_nan(base)))
+end
+Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 3 _scaled_root_power(base, exponent, 1)
+
 Symbolics.@register_derivative _root_with_degree(radicand, degree) 1 begin
-    # Using the lower power directly avoids overflowing or underflowing the root first.
     exponent = _root_exponent(degree)
-    exponent * _root_derivative_base(radicand, degree)^(exponent - 1)
+    _scaled_root_power(_root_derivative_base(radicand, degree), exponent - 1, exponent)
 end
 Symbolics.@register_derivative _root_with_degree(radicand, degree) 2 begin
-    log_radicand = log(ifelse(radicand == 0, 1.0, radicand))
+    log_radicand = log(_nonnegative_or_nan(ifelse(radicand == 0, 1.0, radicand)))
     -_root_with_degree(radicand, degree) * log_radicand * _root_exponent(degree) / degree
 end
 
 # Symbolics differentiates the real and imaginary outputs as scalar operations.
+# A symbolic real operand may supply a complex number at evaluation time.
+_root_complex(r::Real, i::Real) = complex(r, i)
+_root_complex(r, i) = complex(r + im * i)
+
 function _complex_power_component(component, r, i, a, b)
-    return component(complex(r, i)^complex(a, b))
+    return component(_root_power(_root_complex(r, i), _root_complex(a, b)))
 end
 Symbolics.@register_symbolic _complex_power_component(component::Function, r, i, a, b)
 
@@ -227,7 +248,7 @@ function _scaled_power_component(component, r, i, a, b, scale_real, scale_imag)
         scale_real * power_imag + scale_imag * power_real
 end
 
-_root_exponent_component(component, r, i) = component(_root_exponent(complex(r, i)))
+_root_exponent_component(component, r, i) = component(_root_exponent(_root_complex(r, i)))
 Symbolics.@register_symbolic _root_exponent_component(component::Function, r, i)
 Symbolics.@register_derivative _root_exponent_component(component, r, i) 2 begin
     _scaled_power_component(component, r, i, -2.0, 0, -1, 0)
