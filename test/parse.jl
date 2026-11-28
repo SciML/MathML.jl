@@ -120,13 +120,50 @@ str = """
   <ci>x</ci>
 </apply>
 """
-@test isequal(MathML.parse_str(str), x^(1 / y))
+@test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0, y => 3.0); fold = Val(true))) ≈ 2.0
 
 str = "<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>"
-@test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0))) ≈ 2.0
+@test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0); fold = Val(true))) ≈ 2.0
 
 str = "<apply><root/><ci>x</ci></apply>"
 @test isequal(MathML.parse_str(str), sqrt(x))
+
+@testset "Root domains" begin
+    @test MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><cn>-1</cn></apply>") == -1.0
+    cube = "<apply><root/><degree><cn>3</cn></degree><cn>-8</cn></apply>"
+    @test MathML.parse_str(cube) ≈ -2.0
+    fifth = "<apply><root/><degree><cn>5</cn></degree><cn>-32</cn></apply>"
+    @test MathML.parse_str(fifth) ≈ -2.0
+    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>")
+    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>0.5</cn></apply>")
+    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>2</cn></apply>")
+
+    complex_cube = """<apply><root/><degree><cn>3</cn></degree><cn type="complex-cartesian">-8<sep/>0</cn></apply>"""
+    @test MathML.parse_str(complex_cube) ≈ 1 + sqrt(3) * im
+    complex_root = MathML.parse_str(replace(complex_cube, "<cn>3</cn>" => "<ci>y</ci>"))
+    @test Symbolics.value(substitute(complex_root, Dict(y => 3.0); fold = Val(true))) ≈ MathML.parse_str(complex_cube)
+    @test_throws DomainError substitute(complex_root, Dict(y => 0.0); fold = Val(true))
+
+    fixed_cube = MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>")
+    fixed_fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
+    symbolic_root = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>")
+    @test Symbolics.value(substitute(fixed_cube, Dict(x => -8.0); fold = Val(true))) ≈ MathML.parse_str(cube)
+    @test Symbolics.value(substitute(fixed_fifth, Dict(x => -32.0); fold = Val(true))) ≈ MathML.parse_str(fifth)
+    @test Symbolics.value(substitute(symbolic_root, Dict(x => -8.0, y => 3.0); fold = Val(true))) ≈ MathML.parse_str(cube)
+    @test build_function(symbolic_root, x, y; expression = Val(false))(-8.0, 3.0) ≈ MathML.parse_str(cube)
+    @test_throws DomainError substitute(symbolic_root, Dict(x => -8.0, y => 4.0); fold = Val(true))
+    @test_throws DomainError substitute(symbolic_root, Dict(x => 2.0, y => 0.0); fold = Val(true))
+
+    str = """
+    <apply><diff/>
+      <bvar><ci>x</ci></bvar>
+      <apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>
+    </apply>
+    """
+    derivative = expand_derivatives(MathML.parse_str(str))
+    @test Symbolics.value(substitute(derivative, Dict(x => -8.0, y => 3.0); fold = Val(true))) ≈ 1 / 12
+    @test Symbolics.value(substitute(derivative, Dict(x => 0.0, y => 1.0); fold = Val(true))) ≈ 1.0
+end
 
 #
 str = """

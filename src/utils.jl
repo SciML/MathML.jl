@@ -117,10 +117,57 @@ macro MathML_str(s)
     return MathML.parse_str(s)
 end
 
-# `<root/>` takes an optional `<degree>`, the index of the root: `x[1]` is the
-# degree and `x[2]` the radicand, so the n-th root is `x[2]^(1 / x[1])`.
 function custom_root(x)
-    return length(x) == 1 ? sqrt(x...) : Base.:^(x[2], 1 / x[1])
+    length(x) == 1 && return sqrt(x...)
+    degree, radicand = x
+    if degree isa Num
+        value = Symbolics.value(degree)
+        if !(value isa Number)
+            return radicand isa Real ? _deferred_root(radicand, degree) :
+                _deferred_complex_root(Symbolics.unwrap(radicand), degree)
+        end
+        degree = value
+    end
+    return _root_with_degree(radicand, degree)
+end
+
+function _root_with_degree(radicand, degree)
+    exponent = _root_exponent(degree)
+    if radicand isa Real && degree isa Real && isinteger(degree) && isodd(degree)
+        degree == 3 && return cbrt(radicand)
+        return ifelse(signbit(radicand), -1, 1) * abs(radicand)^exponent
+    end
+    return radicand^exponent
+end
+
+function _root_exponent(degree)
+    iszero(degree) && throw(DomainError(degree, "root degree must be nonzero"))
+    return 1 / degree
+end
+
+# A symbolic degree needs a runtime check before selecting the real root branch.
+_deferred_root(radicand, degree) = _root_with_degree(radicand, degree)
+_deferred_complex_root(radicand, degree) = radicand^_root_exponent(degree)
+Symbolics.@register_symbolic _deferred_root(radicand, degree)
+Symbolics.@register_symbolic _deferred_complex_root(radicand::Number, degree)::Complex{Real}
+
+Symbolics.@register_derivative _deferred_root(radicand, degree) 1 begin
+    # At zero, use the derivative of the power directly to avoid a zero divisor.
+    at_zero = radicand == 0
+    ifelse(
+        at_zero,
+        abs(radicand)^(1 / degree - 1),
+        _deferred_root(radicand, degree) / ifelse(at_zero, 1.0, radicand)
+    ) / degree
+end
+Symbolics.@register_derivative _deferred_root(radicand, degree) 2 begin
+    -_deferred_root(radicand, degree) * log(ifelse(radicand == 0, 1.0, radicand)) / degree^2
+end
+Symbolics.@register_derivative _deferred_complex_root(radicand, degree) 1 begin
+    _deferred_complex_root(radicand, degree) / (degree * radicand)
+end
+Symbolics.@register_derivative _deferred_complex_root(radicand, degree) 2 begin
+    -_deferred_complex_root(radicand, degree) * log(radicand) / degree^2
 end
 
 "ensure theres only one independent variable, returns false if more than one iv"
