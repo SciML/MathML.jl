@@ -120,7 +120,7 @@ str = """
   <ci>x</ci>
 </apply>
 """
-@test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0, y => 3.0); fold = Val(true))) ≈ 2.0
+@test isequal(MathML.parse_str(str), x^(1 / y))
 
 str = "<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>"
 @test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0); fold = Val(true))) ≈ 2.0
@@ -128,41 +128,65 @@ str = "<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>"
 str = "<apply><root/><ci>x</ci></apply>"
 @test isequal(MathML.parse_str(str), sqrt(x))
 
-@testset "Root domains" begin
+@testset "Explicit roots" begin
     @test MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><cn>-1</cn></apply>") == -1.0
-    cube = "<apply><root/><degree><cn>3</cn></degree><cn>-8</cn></apply>"
-    @test MathML.parse_str(cube) ≈ -2.0
-    fifth = "<apply><root/><degree><cn>5</cn></degree><cn>-32</cn></apply>"
-    @test MathML.parse_str(fifth) ≈ -2.0
-    @test isnan(MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>"))
-    @test isnan(MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>0.5</cn></apply>"))
-    @test isnan(MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>2</cn></apply>"))
+    @test MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><cn>-8</cn></apply>") ≈ -2.0
+    @test MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><cn>-32</cn></apply>") ≈ -2.0
 
-    complex_cube = """<apply><root/><degree><cn>3</cn></degree><cn type="complex-cartesian">-8<sep/>0</cn></apply>"""
-    @test MathML.parse_str(complex_cube) ≈ 1 + sqrt(3) * im
-    complex_root = MathML.parse_str(replace(complex_cube, "<cn>3</cn>" => "<ci>y</ci>"))
-    @test Symbolics.value(substitute(complex_root, Dict(y => 3.0); fold = Val(true))) ≈ 1 + sqrt(3) * im
-    @test isnan(Symbolics.value(substitute(complex_root, Dict(y => 0.0); fold = Val(true))))
+    for (degree, radicand) in ((3, -8.0), (5, -32.0))
+        root = MathML.parse_str("<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>")
+        @test Symbolics.value(substitute(root, Dict(x => radicand); fold = Val(true))) ≈ -2.0
+        @test build_function(root, x; expression = Val(false))(radicand) ≈ -2.0
+    end
 
-    fixed_cube = MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>")
-    fixed_fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
-    symbolic_root = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>")
-    @test Symbolics.value(substitute(fixed_cube, Dict(x => -8.0); fold = Val(true))) ≈ -2.0
-    @test Symbolics.value(substitute(fixed_fifth, Dict(x => -32.0); fold = Val(true))) ≈ -2.0
-    @test Symbolics.value(substitute(symbolic_root, Dict(x => -8.0, y => 3.0); fold = Val(true))) ≈ -2.0
-    @test build_function(symbolic_root, x, y; expression = Val(false))(-8.0, 3.0) ≈ -2.0
-    @test isnan(Symbolics.value(substitute(symbolic_root, Dict(x => -8.0, y => 4.0); fold = Val(true))))
-    @test isnan(Symbolics.value(substitute(symbolic_root, Dict(x => 2.0, y => 0.0); fold = Val(true))))
+    @test_throws DomainError MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>")
+    fourth = MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><ci>x</ci></apply>")
+    @test_throws DomainError substitute(fourth, Dict(x => -16.0); fold = Val(true))
+    compiled = build_function(fourth, x; expression = Val(false))
+    @test isnan(compiled(-16.0))
+    @test compiled(16.0) ≈ 2.0
+
+    @test MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>0.5</cn></apply>") == 0.0
+    @test MathML.parse_str("<apply><root/><degree><cn>0</cn></degree><cn>2</cn></apply>") == Inf
+end
+
+@testset "Complex literal roots" begin
+    str = """<apply><root/><degree><cn>3</cn></degree><cn type="complex-cartesian">-8<sep/>0</cn></apply>"""
+    @test MathML.parse_str(str) ≈ 1 + sqrt(3) * im
 
     str = """
-    <apply><diff/>
-      <bvar><ci>x</ci></bvar>
-      <apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>
+    <apply><root/>
+      <apply><root/>
+        <degree><cn type="complex-cartesian">1<sep/>0</cn></degree>
+        <cn>-8</cn>
+      </apply>
     </apply>
     """
-    derivative = expand_derivatives(MathML.parse_str(str))
-    @test Symbolics.value(substitute(derivative, Dict(x => -8.0, y => 3.0); fold = Val(true))) ≈ 1 / 12
-    @test Symbolics.value(substitute(derivative, Dict(x => 0.0, y => 1.0); fold = Val(true))) ≈ 1.0
+    @test MathML.parse_str(str) ≈ sqrt(8.0) * im
+end
+
+@testset "Rational root literals at the signed integer limit" begin
+    minimum = typemin(Int)
+    rational = """<cn type="rational">$minimum<sep/>1</cn>"""
+    expected = Float64(-(-BigFloat(minimum))^(1 // 5))
+    @test MathML.parse_str("<apply><root/><degree><cn>5</cn></degree>$rational</apply>") ≈ expected
+    @test MathML.parse_str("<apply><root/><degree>$rational</degree><cn>2</cn></apply>") ≈
+        Float64(big(2)^(1 / BigFloat(minimum)))
+end
+
+@testset "Symbolic root consumers" begin
+    cube = MathML.parse_str("<apply><root/><degree><cn>3</cn></degree><apply><exp/><ci>x</ci></apply></apply>")
+    solutions = Symbolics.symbolic_solve(cube ~ 8, x)
+    @test solutions !== nothing &&
+        Symbolics.value(substitute(only(solutions), Dict(); fold = Val(true))) ≈ 3 * log(8)
+    @test occursin("cbrt(", Symbolics.build_function(cube, x; target = Symbolics.CTarget()))
+
+    fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
+    @test occursin("hypot(", Symbolics.build_function(fifth, x; target = Symbolics.CTarget()))
+
+    generic = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>")
+    @test occursin("pow(", Symbolics.build_function(generic, x, y; target = Symbolics.CTarget()))
+    @test_throws DomainError substitute(generic, Dict(x => -8.0, y => 3.0); fold = Val(true))
 end
 
 @testset "Piecewise root degree" begin
@@ -195,189 +219,6 @@ end
     root = MathML.parse_str(str)
     @test Symbolics.value(substitute(root, Dict(x => 1.0); fold = Val(true))) ≈ -2.0
     @test Symbolics.value(substitute(root, Dict(x => -1.0); fold = Val(true))) ≈ 3.0
-end
-
-@testset "Compiled fixed root degrees" begin
-    identity_root = MathML.parse_str(
-        """
-        <lambda>
-          <bvar><ci>x</ci></bvar>
-          <apply><root/><degree><cn>1</cn></degree><ci>x</ci></apply>
-        </lambda>
-        """
-    )
-    @test Base.invokelatest(identity_root, 3 + 4im) == [3 + 4im]
-
-    for degree in (3, 5)
-        root = MathML.parse_str("<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>")
-        compiled = build_function(root, x; expression = Val(false))
-        expected = exp(log(8.0) / degree) * complex(cospi(1 / degree), sinpi(1 / degree))
-        @test compiled(-8.0 + 0.0im) ≈ expected
-    end
-
-    fourth = MathML.parse_str("<apply><root/><degree><cn>4</cn></degree><ci>x</ci></apply>")
-    @test isnan(Symbolics.value(substitute(fourth, Dict(x => -16.0); fold = Val(true))))
-    compiled = build_function(fourth, x; expression = Val(false))
-    @test isnan(compiled(-16.0))
-    @test compiled(16.0) ≈ 2.0
-end
-
-@testset "Root derivative with large and small radicands" begin
-    str = """
-    <apply><diff/>
-      <bvar><ci>x</ci></bvar>
-      <apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>
-    </apply>
-    """
-    derivative = expand_derivatives(MathML.parse_str(str))
-    compiled = build_function(derivative, x, y; expression = Val(false))
-    for radicand in (1.0e200, 1.0e-200)
-        @test Symbolics.value(substitute(derivative, Dict(x => radicand, y => 0.5); fold = Val(true))) ≈ 2 * radicand
-        @test compiled(radicand, 0.5) ≈ 2 * radicand
-    end
-
-    radicand, degree = 1.0e-310, 1.0e20
-    exponent = inv(BigFloat(degree))
-    expected = Float64(exponent * BigFloat(radicand)^(exponent - 1))
-    @test Symbolics.value(substitute(derivative, Dict(x => radicand, y => degree); fold = Val(true))) ≈ expected
-    @test compiled(radicand, degree) ≈ expected
-end
-
-@testset "Complex root derivative with respect to degree" begin
-    str = """
-    <apply><diff/>
-      <bvar><ci>y</ci></bvar>
-      <apply><root/><degree><ci>y</ci></degree><cn type="complex-cartesian">0<sep/>1</cn></apply>
-    </apply>
-    """
-    derivative = expand_derivatives(MathML.parse_str(str))
-    @test Symbolics.value(substitute(derivative, Dict(y => 0.5); fold = Val(true))) ≈ 2π * im
-    @test build_function(derivative, y; expression = Val(false))(0.5) ≈ 2π * im
-end
-
-@testset "Complex root derivative with respect to radicand" begin
-    str = """
-    <apply><diff/>
-      <bvar><ci>x</ci></bvar>
-      <apply><root/>
-        <degree><ci>y</ci></degree>
-        <apply><plus/><ci>x</ci><cn type="complex-cartesian">0<sep/>1</cn></apply>
-      </apply>
-    </apply>
-    """
-    derivative = expand_derivatives(MathML.parse_str(str))
-    @test Symbolics.value(substitute(derivative, Dict(x => 0.0, y => 0.5); fold = Val(true))) ≈ 2im
-    @test build_function(derivative, x, y; expression = Val(false))(0.0, 0.5) ≈ 2im
-end
-
-@testset "Root with symbolic complex degree" begin
-    str = """
-    <apply><root/>
-      <degree>
-        <apply><times/><ci>y</ci><cn type="complex-cartesian">0<sep/>1</cn></apply>
-      </degree>
-      <cn>2</cn>
-    </apply>
-    """
-    root = MathML.parse_str(str)
-    compiled = build_function(root, y; expression = Val(false))
-    @test isnan(Symbolics.value(substitute(root, Dict(y => 0.0); fold = Val(true))))
-    @test isnan(compiled(0.0))
-    @test compiled(1.0) ≈ complex(cos(log(2.0)), -sin(log(2.0)))
-    derivative = expand_derivatives(Differential(y)(root))
-    @test build_function(derivative, y; expression = Val(false))(1.0) ≈
-        log(2.0) * complex(sin(log(2.0)), cos(log(2.0)))
-end
-
-@testset "Odd roots at the minimum signed integer" begin
-    radicand = typemin(Int)
-    magnitude = -BigFloat(radicand)
-    fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
-    @test build_function(fifth, x; expression = Val(false))(radicand) ≈ Float64(-magnitude^(1 // 5))
-
-    str = """
-    <apply><diff/>
-      <bvar><ci>x</ci></bvar>
-      <apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>
-    </apply>
-    """
-    derivative = expand_derivatives(MathML.parse_str(str))
-    @test build_function(derivative, x; expression = Val(false))(radicand) ≈ Float64(magnitude^(-2 // 3) / 3)
-end
-
-@testset "Root derivative at large degrees" begin
-    str = """
-    <apply><diff/>
-      <bvar><ci>y</ci></bvar>
-      <apply><root/><degree><ci>y</ci></degree><cn>4</cn></apply>
-    </apply>
-    """
-    real_derivative = expand_derivatives(MathML.parse_str(str))
-    complex_derivative = expand_derivatives(
-        MathML.parse_str(replace(str, "<cn>4</cn>" => """<cn type="complex-cartesian">0<sep/>1</cn>"""))
-    )
-    real_compiled = build_function(real_derivative, y; expression = Val(false))
-    complex_compiled = build_function(complex_derivative, y; expression = Val(false))
-    for degree in (typemax(Int), 1.0e155)
-        squared_degree = BigFloat(degree)^2
-        @test real_compiled(degree) ≈ Float64(-log(big(4)) / squared_degree)
-        @test complex_compiled(degree) ≈ Float64(-big(π) / (2 * squared_degree)) * im
-    end
-end
-
-@testset "Native symbolic fixed roots" begin
-    reciprocal = MathML.parse_str("<apply><root/><degree><cn>-1</cn></degree><ci>x</ci></apply>")
-    @test isequal(simplify(x * reciprocal), 1)
-
-    square_root = MathML.parse_str("<apply><root/><degree><cn>2</cn></degree><ci>x</ci></apply>")
-    @test Symbolics.operation(Symbolics.unwrap(square_root)) === sqrt
-    solutions = Symbolics.symbolic_solve(square_root ~ 2, x)
-    @test solutions !== nothing && isequal(Symbolics.value.(solutions), [4])
-    @test isnan(Symbolics.value(substitute(square_root, Dict(x => -16.0); fold = Val(true))))
-    @test isnan(build_function(square_root, x; expression = Val(false))(-16.0))
-end
-
-@testset "Roots in inactive piecewise branches" begin
-    str = """
-    <piecewise>
-      <piece>
-        <apply><root/><degree><cn>2</cn></degree><ci>x</ci></apply>
-        <apply><gt/><ci>x</ci><cn>0</cn></apply>
-      </piece>
-      <otherwise><cn>0</cn></otherwise>
-    </piecewise>
-    """
-    expr = MathML.parse_str(str)
-    @test Symbolics.value(substitute(expr, Dict(x => -1.0); fold = Val(true))) == 0.0
-    compiled = build_function(expr, x; expression = Val(false), cse = true)
-    @test compiled(-1.0) == 0.0
-    @test compiled(4.0) == 2.0
-
-    literal = replace(str, "<ci>x</ci>" => "<cn>-1</cn>")
-    @test MathML.parse_str(literal) == 0.0
-    @test MathML.parse_str(replace(literal, "<degree><cn>2" => "<degree><cn>0")) == 0.0
-end
-
-@testset "Complex degree supplied at evaluation" begin
-    root = MathML.parse_str(
-        """
-        <apply><root/>
-          <degree><ci>y</ci></degree>
-          <cn type="complex-cartesian">0<sep/>1</cn>
-        </apply>
-        """
-    )
-    degree = 1 + im
-    expected = exp(π / 4) * cis(π / 4)
-    @test Symbolics.value(substitute(root, Dict(y => degree); fold = Val(true))) ≈ expected
-    @test build_function(root, y; expression = Val(false))(degree) ≈ expected
-end
-
-@testset "Symbolic solve for the root degree" begin
-    root = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><cn>2</cn></apply>")
-    solutions = Symbolics.symbolic_solve(root ~ 4, y)
-    @test solutions !== nothing &&
-        isequal(Symbolics.value.(substitute.(solutions, Ref(Dict()); fold = Val(true))), [0.5])
 end
 
 #

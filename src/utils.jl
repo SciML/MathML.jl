@@ -119,160 +119,25 @@ end
 
 function custom_root(x)
     length(x) == 1 && return sqrt(x...)
-    degree, radicand = _root_operand.(x)
-    degree_value = Symbolics.value(degree)
-    radicand_value = Symbolics.value(radicand)
-    if degree_value isa Number
-        isone(degree_value) && return radicand
-        if degree_value isa Real && radicand isa Real
-            degree_value == -1 && return inv(radicand)
-            degree_value == 2 && return sqrt(_nonnegative_or_nan(radicand))
+    degree, radicand = Symbolics.value.(x)
+    exponent = 1 / (degree isa Rational ? widen(degree) : degree)
+    root = if degree isa Real && isinteger(degree) && isodd(degree) &&
+            degree != 1 && degree != -1 && Symbolics.wrap(radicand) isa Real
+        if degree == 3
+            cbrt(radicand)
+        else
+            # hypot(r, 0) lowers to C's floating-point magnitude for a symbolic r.
+            magnitude = if radicand isa Real
+                abs(radicand isa Union{Signed, Rational} ? widen(radicand) : radicand)
+            else
+                hypot(radicand, 0)
+            end
+            (1 - 2 * (radicand < 0)) * magnitude^exponent
         end
-        radicand_value isa Number && return _root_with_degree(radicand, degree)
+    else
+        radicand^exponent
     end
-    if radicand isa Real && degree isa Real
-        # Keep a solvable power for positive constants that cannot mask a NaN exponent.
-        if radicand_value isa Real && 0 < radicand_value < Inf && !isone(radicand_value)
-            return radicand^_root_exponent(degree)
-        end
-        return _root_with_degree(radicand, degree)
-    end
-    r, i = reim(radicand)
-    a, b = reim(_root_exponent(degree))
-    return complex(_complex_power_component(real, r, i, a, b), _complex_power_component(imag, r, i, a, b))
-end
-
-function _root_operand(operand)
-    value = Symbolics.value(operand)
-    return value isa Number ? value : Symbolics.wrap(value)
-end
-
-_is_odd_degree(degree) = degree isa Real && isinteger(degree) && isodd(degree)
-_root_magnitude(radicand) = abs(radicand)
-_root_magnitude(radicand::Signed) = abs(widen(radicand))
-
-# Match generated sqrt and log during eager evaluation and constant folding.
-_nonnegative_or_nan(x) = x isa Real && x < 0 ? NaN : x
-Symbolics.@register_symbolic _nonnegative_or_nan(x)
-Symbolics.@register_derivative _nonnegative_or_nan(x) 1 Symbolics.unwrap(Num(1))
-Symbolics.left_inverse(::typeof(_nonnegative_or_nan)) = identity
-
-_root_nan(radicand, exponent) = radicand isa Complex || exponent isa Complex ? complex(NaN, NaN) : NaN
-_outside_real_power(radicand, exponent) =
-    radicand isa Real && exponent isa Real && radicand < 0 && !isinteger(exponent)
-
-function _root_power(radicand, exponent)
-    if isnan(exponent) || _outside_real_power(radicand, exponent)
-        return _root_nan(radicand, exponent)
-    end
-    return radicand^exponent
-end
-
-function _root_with_degree(radicand, degree)
-    exponent = _root_exponent(degree)
-    if radicand isa Real && _is_odd_degree(degree)
-        degree == 3 && return cbrt(radicand)
-        return ifelse(signbit(radicand), -1, 1) * _root_magnitude(radicand)^exponent
-    end
-    return _root_power(radicand, exponent)
-end
-
-function _root_exponent(degree)
-    return iszero(degree) ? _root_nan(degree, degree) : 1 / degree
-end
-
-function _root_exponent(degree::Complex{Num})
-    r, i = reim(degree)
-    return complex(_root_exponent_component(real, r, i), _root_exponent_component(imag, r, i))
-end
-
-function _root_derivative_base(radicand, degree)
-    radicand isa Real && _is_odd_degree(degree) && return _root_magnitude(radicand)
-    _outside_real_power(radicand, _root_exponent(degree)) && return NaN
-    return radicand
-end
-
-function _scaled_root_power(base, exponent, scale)
-    power = _root_power(base, exponent)
-    if power isa Real && scale isa Real && isinf(power) && isfinite(scale) && 0 < base < Inf
-        return copysign(exp(log(abs(scale)) + exponent * log(base)), scale)
-    end
-    return scale * power
-end
-
-# Choose real or complex power once the numeric inputs are available.
-Symbolics.@register_symbolic _root_with_degree(radicand, degree)
-Symbolics.@register_symbolic _root_exponent(degree)
-Symbolics.@register_symbolic _root_derivative_base(radicand, degree)
-Symbolics.@register_symbolic _scaled_root_power(base, exponent, scale)
-Symbolics.left_inverse(::typeof(_root_exponent)) = inv
-
-# Reuse the numeric reciprocal so Symbolics cannot combine the divisions into degree^2.
-Symbolics.@register_derivative _root_exponent(degree) 1 (-_root_exponent(degree) / degree)
-Symbolics.@register_derivative _root_derivative_base(radicand, degree) 1 begin
-    ifelse(radicand == _root_derivative_base(radicand, degree), 1, -1)
-end
-Symbolics.@register_derivative _root_derivative_base(radicand, degree) 2 Symbolics.unwrap(Num(0))
-Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 1 begin
-    _scaled_root_power(base, exponent - 1, scale * exponent)
-end
-Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 2 begin
-    _scaled_root_power(base, exponent, scale * log(_nonnegative_or_nan(base)))
-end
-Symbolics.@register_derivative _scaled_root_power(base, exponent, scale) 3 _scaled_root_power(base, exponent, 1)
-
-Symbolics.@register_derivative _root_with_degree(radicand, degree) 1 begin
-    exponent = _root_exponent(degree)
-    _scaled_root_power(_root_derivative_base(radicand, degree), exponent - 1, exponent)
-end
-Symbolics.@register_derivative _root_with_degree(radicand, degree) 2 begin
-    log_radicand = log(_nonnegative_or_nan(ifelse(radicand == 0, 1.0, radicand)))
-    -_root_with_degree(radicand, degree) * log_radicand * _root_exponent(degree) / degree
-end
-
-# Symbolics differentiates the real and imaginary outputs as scalar operations.
-# A symbolic real operand may supply a complex number at evaluation time.
-_root_complex(r::Real, i::Real) = complex(r, i)
-_root_complex(r, i) = complex(r + im * i)
-
-function _complex_power_component(component, r, i, a, b)
-    return component(_root_power(_root_complex(r, i), _root_complex(a, b)))
-end
-Symbolics.@register_symbolic _complex_power_component(component::Function, r, i, a, b)
-
-function _scaled_power_component(component, r, i, a, b, scale_real, scale_imag)
-    power_real = _complex_power_component(real, r, i, a, b)
-    power_imag = _complex_power_component(imag, r, i, a, b)
-    return Symbolics.value(component) === real ?
-        scale_real * power_real - scale_imag * power_imag :
-        scale_real * power_imag + scale_imag * power_real
-end
-
-_root_exponent_component(component, r, i) = component(_root_exponent(_root_complex(r, i)))
-Symbolics.@register_symbolic _root_exponent_component(component::Function, r, i)
-Symbolics.@register_derivative _root_exponent_component(component, r, i) 2 begin
-    _scaled_power_component(component, r, i, -2.0, 0, -1, 0)
-end
-Symbolics.@register_derivative _root_exponent_component(component, r, i) 3 begin
-    _scaled_power_component(component, r, i, -2.0, 0, 0, -1)
-end
-
-function _log_radius(r, i)
-    radius = hypot(r, i)
-    return log(ifelse(radius == 0, 1, radius))
-end
-
-Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 2 begin
-    _scaled_power_component(component, r, i, a - 1, b, a, b)
-end
-Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 3 begin
-    _scaled_power_component(component, r, i, a - 1, b, -b, a)
-end
-Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 4 begin
-    _scaled_power_component(component, r, i, a, b, _log_radius(r, i), atan(i, r))
-end
-Symbolics.@register_derivative _complex_power_component(component, r, i, a, b) 5 begin
-    _scaled_power_component(component, r, i, a, b, -atan(i, r), _log_radius(r, i))
+    return root isa Number ? root : Symbolics.wrap(root)
 end
 
 "ensure theres only one independent variable, returns false if more than one iv"
