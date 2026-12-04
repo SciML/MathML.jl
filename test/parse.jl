@@ -182,11 +182,64 @@ end
     @test occursin("cbrt(", Symbolics.build_function(cube, x; target = Symbolics.CTarget()))
 
     fifth = MathML.parse_str("<apply><root/><degree><cn>5</cn></degree><ci>x</ci></apply>")
-    @test occursin("hypot(", Symbolics.build_function(fifth, x; target = Symbolics.CTarget()))
+    @test occursin("copysign(pow(copysign(", Symbolics.build_function(fifth, x; target = Symbolics.CTarget()))
 
     generic = MathML.parse_str("<apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>")
     @test occursin("pow(", Symbolics.build_function(generic, x, y; target = Symbolics.CTarget()))
     @test_throws DomainError substitute(generic, Dict(x => -8.0, y => 3.0); fold = Val(true))
+end
+
+@testset "Odd roots evaluate by runtime argument type" begin
+    for degree in (3, 5)
+        root = "<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>"
+        f = parse_lambda(parsexml("<lambda><bvar><ci>x</ci></bvar>$root</lambda>").root)
+        folded(v) = Symbolics.value(substitute(parse_str(root), Dict(x => v); fold = Val(true)))
+        for evaluate in (v -> only(Base.invokelatest(f, v)), folded)
+            @test evaluate(1.0 + 0.0im) ≈ 1 + 0im
+            @test evaluate(-1.0 + 0.0im) ≈ cispi(1 / degree)
+            @test evaluate(-1.0) === -1.0
+        end
+    end
+end
+
+@testset "Reciprocal odd roots keep the sign of zero" begin
+    root(radicand) = parse_str("<apply><root/><degree><cn>-3</cn></degree>$radicand</apply>")
+    symbolic = root("<ci>x</ci>")
+    compiled = build_function(symbolic, x; expression = Val(false))
+    for (zero, pole) in ((-0.0, -Inf), (0.0, Inf))
+        @test root("<cn>$zero</cn>") == pole
+        @test Symbolics.value(substitute(symbolic, Dict(x => zero); fold = Val(true))) == pole
+        @test compiled(zero) == pole
+    end
+end
+
+@testset "Odd root derivatives" begin
+    for (degree, radicand, slope) in ((3, -8.0, 1 / 12), (5, -32.0, 1 / 80))
+        root = parse_str("<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>")
+        derivative = Symbolics.derivative(root, x)
+        @test Symbolics.value(substitute(derivative, Dict(x => radicand); fold = Val(true))) ≈ slope
+    end
+end
+
+@testset "Unselected piecewise roots" begin
+    fourth(radicand) = "<apply><root/><degree><cn>4</cn></degree>$radicand</apply>"
+    nonnegative = "<apply><geq/><ci>x</ci><cn>0</cn></apply>"
+    negative = "<apply><lt/><ci>x</ci><cn>0</cn></apply>"
+    root = fourth("<ci>x</ci>")
+    in_piece = "<piecewise><piece>$root$nonnegative</piece><otherwise><cn>7</cn></otherwise></piecewise>"
+    in_otherwise = "<piecewise><piece><cn>7</cn>$negative</piece><otherwise>$root</otherwise></piecewise>"
+    nested = "<piecewise><piece>$in_piece$nonnegative</piece><otherwise><cn>7</cn></otherwise></piecewise>"
+    for str in (in_piece, in_otherwise, nested)
+        expr = parse_str(str)
+        @test Symbolics.value(substitute(expr, Dict(x => -16.0); fold = Val(true))) == 7.0
+        @test Symbolics.value(substitute(expr, Dict(x => 16.0); fold = Val(true))) == 2.0
+    end
+
+    literal = fourth("<cn>-16</cn>")
+    expr = parse_str("<piecewise><piece>$literal$nonnegative</piece><otherwise><cn>7</cn></otherwise></piecewise>")
+    @test Symbolics.value(substitute(expr, Dict(x => -1.0); fold = Val(true))) == 7.0
+    @test_throws DomainError substitute(expr, Dict(x => 1.0); fold = Val(true))
+    @test_throws DomainError parse_str(literal)
 end
 
 @testset "Piecewise root degree" begin

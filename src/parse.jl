@@ -198,22 +198,19 @@ function parse_piecewise(node)
     pieces = filter(x -> nodename(x) == "piece", ns)
     others = filter(x -> nodename(x) == "otherwise", ns)
 
-    if length(others) > 0
-        otherwise = parse_node(firstelement(others[1]))
-    else
-        otherwise = 0.0
-    end
-
-    return process_pieces(pieces, otherwise)
+    return process_pieces(pieces, others)
 end
 
-function process_pieces(pieces, otherwise)
-    node = pieces[1]
-    c = parse_node.(elements(node))
+function process_pieces(pieces, others)
+    if isempty(pieces)
+        return isempty(others) ? 0.0 : parse_node(firstelement(others[1]))
+    end
+    value, condition = elements(pieces[1])
+    selected = parse_node(condition) > 0.5
     return ifelse(
-        c[2] > 0.5, c[1],
-        length(pieces) == 1 ? otherwise :
-            process_pieces(pieces[2:end], otherwise)
+        selected,
+        in_branch(() -> parse_node(value), selected),
+        in_branch(() -> process_pieces(pieces[2:end], others), !selected)
     )
 end
 
