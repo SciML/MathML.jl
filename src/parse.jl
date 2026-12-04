@@ -335,6 +335,8 @@ function parse_lambda(node)
     # vars = union(vars, vars2) # FIX
 
     args = first.(parse_bvar.(vars))
-    num = parse_apply(es[end])
+    num = task_local_storage(:MathML_branch_predicate, true) do
+        parse_apply(es[end])
+    end
     return eval(build_function([num], args...)[1])
 end

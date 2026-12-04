@@ -242,6 +242,35 @@ end
     @test_throws DomainError parse_str(literal)
 end
 
+@testset "Piecewise guards in lambdas" begin
+    for arg in ("x", "y")
+        expr = parse_str(
+            """
+            <piecewise><piece>
+              <lambda><bvar><ci>$arg</ci></bvar>
+                <apply><root/><degree><cn>-1</cn></degree><ci>$arg</ci></apply>
+              </lambda>
+              <apply><lt/><ci>x</ci><cn>0</cn></apply>
+            </piece><otherwise><cn>7</cn></otherwise></piecewise>
+            """
+        )
+        f = Symbolics.value(substitute(expr, Dict(x => -1.0); fold = Val(true)))
+        @test Base.invokelatest(f, 0.5) == [2.0]
+    end
+
+    f = parse_str(
+        """
+        <lambda><bvar><ci>x</ci></bvar>
+          <apply><plus/><cn>1</cn><piecewise><piece>
+            <apply><root/><degree><cn>4</cn></degree><cn>-16</cn></apply>
+            <apply><geq/><ci>x</ci><cn>0</cn></apply>
+          </piece><otherwise><cn>7</cn></otherwise></piecewise></apply>
+        </lambda>
+        """
+    )
+    @test Base.invokelatest(f, -1.0) == [8.0]
+end
+
 @testset "Piecewise root degree" begin
     str = """
     <apply><root/>
