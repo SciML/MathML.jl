@@ -117,8 +117,45 @@ macro MathML_str(s)
     return MathML.parse_str(s)
 end
 
+# Named after math.h functions because Symbolics' C target emits operation names verbatim.
+cbrt(x::Real) = Base.cbrt(x)
+cbrt(x::Complex) = x^(1 / 3)
+copysign(x::Real, y::Real) = Base.copysign(float(x), y)
+copysign(x::Number, ::Number) = x
+
+Symbolics.@register_symbolic cbrt(x)
+Symbolics.@register_symbolic copysign(x, y)
+Symbolics.@register_derivative cbrt(x) 1 inv(3 * cbrt(x)^2)
+Symbolics.@register_derivative copysign(x, y) 1 copysign(1, x) * copysign(1, y)
+Symbolics.@register_derivative copysign(x, y) 2 Symbolics.unwrap(Num(0))
+Symbolics.left_inverse(::typeof(cbrt)) = Symbolics.left_inverse(Base.cbrt)
+
+branch_predicate() = get(task_local_storage(), :MathML_branch_predicate, true)
+
+function in_branch(f, predicate)
+    return task_local_storage(f, :MathML_branch_predicate, branch_predicate() & predicate)
+end
+
 function custom_root(x)
-    return length(x) == 1 ? sqrt(x...) : Base.:^(x[2], x[1])
+    length(x) == 1 && return sqrt(x...)
+    degree, radicand = Symbolics.value.(x)
+    exponent = 1 / (degree isa Rational ? widen(degree) : degree)
+    isreal_radicand = Symbolics.wrap(radicand) isa Real
+    root = if degree isa Real && isinteger(degree) && isodd(degree) &&
+            degree != 1 && degree != -1 && isreal_radicand
+        if degree == 3
+            cbrt(radicand)
+        else
+            copysign(copysign(radicand, 1)^exponent, radicand)
+        end
+    else
+        if isreal_radicand
+            # Folding evaluates unselected branches, so keep their radicands in the domain.
+            radicand = Symbolics.value(ifelse(branch_predicate(), Symbolics.wrap(radicand), 1))
+        end
+        radicand^exponent
+    end
+    return root isa Number ? root : Symbolics.wrap(root)
 end
 
 "ensure theres only one independent variable, returns false if more than one iv"

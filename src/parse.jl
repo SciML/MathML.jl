@@ -198,22 +198,19 @@ function parse_piecewise(node)
     pieces = filter(x -> nodename(x) == "piece", ns)
     others = filter(x -> nodename(x) == "otherwise", ns)
 
-    if length(others) > 0
-        otherwise = parse_node(firstelement(others[1]))
-    else
-        otherwise = 0.0
-    end
-
-    return process_pieces(pieces, otherwise)
+    return process_pieces(pieces, others)
 end
 
-function process_pieces(pieces, otherwise)
-    node = pieces[1]
-    c = parse_node.(elements(node))
+function process_pieces(pieces, others)
+    if isempty(pieces)
+        return isempty(others) ? 0.0 : parse_node(firstelement(others[1]))
+    end
+    value, condition = elements(pieces[1])
+    selected = parse_node(condition) > 0.5
     return ifelse(
-        c[2] > 0.5, c[1],
-        length(pieces) == 1 ? otherwise :
-            process_pieces(pieces[2:end], otherwise)
+        selected,
+        in_branch(() -> parse_node(value), selected),
+        in_branch(() -> process_pieces(pieces[2:end], others), !selected)
     )
 end
 
@@ -221,6 +218,15 @@ end
     parse_apply(node)
 
 Parse a MathML `<apply>` element into a Symbolics expression.
+
+`<root/>` computes a square root when `<degree>` is omitted. A literal odd
+integer degree gives the real root of a real radicand, including negative
+values. A symbolic degree uses the native power `r^(1 / d)`, as do complex
+inputs and other explicit degrees. Complex inputs use the principal power.
+Use `<power/>` to raise a base to the supplied exponent directly.
+
+Domain and zero-degree results follow native division and power. For example,
+a floating-point real zero degree supplies an infinite exponent.
 
 # Arguments
 
@@ -329,6 +335,8 @@ function parse_lambda(node)
     # vars = union(vars, vars2) # FIX
 
     args = first.(parse_bvar.(vars))
-    num = parse_apply(es[end])
+    num = task_local_storage(:MathML_branch_predicate, true) do
+        parse_apply(es[end])
+    end
     return eval(build_function([num], args...)[1])
 end
