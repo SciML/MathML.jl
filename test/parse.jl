@@ -120,10 +120,36 @@ str = """
   <ci>x</ci>
 </apply>
 """
-@test isequal(MathML.parse_str(str), x^(1 / y))
+@test isequal(MathML.parse_str(str), MathML._nth_root(y, x))
+
+root_str(degree, radicand) = "<apply><root/><degree><cn>$degree</cn></degree><cn>$radicand</cn></apply>"
+@test MathML.parse_str(root_str(3, 8)) ≈ 2.0
+@test MathML.parse_str(root_str(3, -1)) == -1
+@test MathML.parse_str(root_str(5, -1)) == -1
+@test MathML.parse_str(root_str(5, -32)) ≈ -2.0
+@test MathML.parse_str(root_str(3, -8)) ≈ -2.0
+@test_throws DomainError MathML.parse_str(root_str(2, -4))
+@test_throws DomainError MathML.parse_str(root_str(0, 1))
+@test_throws DomainError MathML.parse_str(root_str(0, 2))
 
 str = "<apply><root/><degree><cn>3</cn></degree><ci>x</ci></apply>"
-@test Symbolics.value(substitute(MathML.parse_str(str), Dict(x => 8.0))) ≈ 2.0
+root3 = MathML.parse_str(str)
+@test Symbolics.value(substitute(root3, Dict(x => 8.0); fold = Val(true))) ≈ 2.0
+@test Symbolics.value(substitute(root3, Dict(x => -8.0); fold = Val(true))) ≈ -2.0
+droot3 = expand_derivatives(Differential(x)(root3))
+@test Symbolics.value(substitute(droot3, Dict(x => 8.0); fold = Val(true))) ≈ 1 / 12
+root3_fn = build_function(root3, x, expression = Val{false})
+@test root3_fn(-8.0) ≈ -2.0
+@test root3_fn(big"8.0") == big"2.0"
+setprecision(BigFloat, 256) do
+    @test root3_fn(big"8.0") == big"2.0"
+end
+
+str = "<apply><root/><degree><ci>y</ci></degree><ci>x</ci></apply>"
+rooty_fn = build_function(MathML.parse_str(str), y, x, expression = Val{false})
+@test rooty_fn(3, -8.0) ≈ -2.0
+@test_throws DomainError rooty_fn(0, 2.0)
+@test rooty_fn(3.0, -8.0) ≈ -2.0
 
 str = "<apply><root/><ci>x</ci></apply>"
 @test isequal(MathML.parse_str(str), sqrt(x))
