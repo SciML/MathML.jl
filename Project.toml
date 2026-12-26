@@ -1,6 +1,6 @@
 name = "MathML"
 uuid = "abcecc63-2b08-419c-80c4-c63dca6fa478"
-version = "0.1.25"
+version = "0.1.27"
 authors = ["anand <anandj@uchicago.edu> and contributors"]
 
 [deps]
@@ -17,8 +17,8 @@ EzXML = "1.2"
 PrecompileTools = "1.2.1"
 SafeTestsets = "0.1"
 SciMLTesting = "2.4"
-SpecialFunctions = "2"
-Statistics = "1"
+SpecialFunctions = "2.8"
+Statistics = "1.10"
 Symbolics = "7.39.2"
 Test = "1"
 julia = "1.10"

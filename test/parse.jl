@@ -38,24 +38,6 @@ str = """<cn type="complex-cartesian"> 12.3 <sep/> 5 </cn>"""
 # heaviside and nesting test
 str = """
 <piecewise>
-  <piece>
-    <apply><minus/><ci>x</ci></apply>
-    <apply><lt/><ci>x</ci><cn>0</cn></apply>
-  </piece>
-  <piece>
-    <cn>0</cn>
-    <apply><eq/><ci>x</ci><cn>0</cn></apply>
-  </piece>
-  <piece>
-    <ci>x</ci>
-    <apply><gt/><ci>x</ci><cn>0</cn></apply>
-  </piece>
-</piecewise>
-"""
-# MathML.parse_str(str) # no <otherwise>
-
-str = """
-<piecewise>
 <piece>
   <apply>
       <divide/>

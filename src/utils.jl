@@ -153,12 +153,6 @@ Symbolics.@register_derivative _nth_root(degree, radicand) 1 -_nth_root(degree, 
 Symbolics.@register_derivative _nth_root(degree, radicand) 2 inv(degree) /
     (_nth_root(degree, radicand)^(degree - 1))
 
-"ensure theres only one independent variable, returns false if more than one iv"
-function check_ivs(node)
-    x = findall("//x:bvar", node, ["x" => MathML.mathml_ns])
-    return all(y -> y.content == x[1].content, x)
-end
-
 # conditional and rounding hacks
 H(x) = ifelse(x >= 0, one(x), zero(x))
 const ϵ = eps(Float64)
