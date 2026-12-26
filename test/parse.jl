@@ -123,6 +123,8 @@ str = """
 @test isequal(MathML.parse_str(str), MathML._nth_root(y, x))
 
 root_str(degree, radicand) = "<apply><root/><degree><cn>$degree</cn></degree><cn>$radicand</cn></apply>"
+root_str_sym(degree) = "<apply><root/><degree><cn>$degree</cn></degree><ci>x</ci></apply>"
+parse_str_root(degree, radicand) = MathML.parse_str(root_str(degree, radicand))
 @test MathML.parse_str(root_str(3, 8)) ≈ 2.0
 @test MathML.parse_str(root_str(3, -1)) == -1
 @test MathML.parse_str(root_str(5, -1)) == -1
@@ -150,6 +152,59 @@ rooty_fn = build_function(MathML.parse_str(str), y, x, expression = Val{false})
 @test rooty_fn(3, -8.0) ≈ -2.0
 @test_throws DomainError rooty_fn(0, 2.0)
 @test rooty_fn(3.0, -8.0) ≈ -2.0
+@test_throws DomainError rooty_fn(0, 2.0)
+@test_throws DomainError MathML._nth_root(0, 2.0 + 0.0im)
+@test_throws DomainError parse_str_root(1.0e20, -8)
+@test MathML._nth_root(5, typemin(Int64)) ≈ -(abs(float(typemin(Int64)))^0.2)
+@test MathML._nth_root(BigFloat(3), 2.0) isa BigFloat
+@test MathML._nth_root(BigFloat(5), 2.0) isa BigFloat
+
+# a minimal dual number: the degree's tangent must survive `_nth_root`
+struct MiniDual <: Real
+    val::Float64
+    der::Float64
+end
+Base.iszero(d::MiniDual) = iszero(d.val)
+Base.inv(d::MiniDual) = MiniDual(inv(d.val), -d.der / d.val^2)
+function Base.:^(x::Float64, d::MiniDual)
+    v = x^d.val
+    return MiniDual(v, v * log(x) * d.der)
+end
+for (n, r) in ((3, 8.0), (5, 32.0))
+    expected = -(r^(1 / n) * log(r)) / n^2
+    d = MathML._nth_root(MiniDual(n, 1.0), r)
+    @test d isa MiniDual
+    @test d.val ≈ 2.0
+    @test d.der ≈ expected
+    d = rooty_fn(MiniDual(n, 1.0), r)
+    @test d isa MiniDual
+    @test d.der ≈ expected
+end
+
+# derivatives with respect to the degree and the radicand
+rooty = MathML.parse_str(str)
+drooty = expand_derivatives(Differential(y)(rooty))
+@test Symbolics.value(substitute(drooty, Dict(y => 3.0, x => 8.0); fold = Val(true))) ≈
+    -(8.0^(1 / 3) * log(8.0)) / 9
+drooty_fn = build_function(drooty, y, x, expression = Val{false})
+@test drooty_fn(3.0, 8.0) ≈ -(8.0^(1 / 3) * log(8.0)) / 9
+@test_throws DomainError substitute(drooty, Dict(y => 3.0, x => -8.0); fold = Val(true))
+rootxx = MathML.parse_str(
+    "<apply><root/><degree><ci>x</ci></degree><ci>x</ci></apply>"
+)
+drootxx = expand_derivatives(Differential(x)(rootxx))
+@test isempty(Symbolics.get_differential_vars(drootxx))
+
+for (n, at, expected) in (
+        (1, 0.0, 1.0), (3, 0.0, Inf), (2, 0.0, Inf), (5, 0.0, Inf),
+        (3, -8.0, 1 / 12), (5, -32.0, 1 / 80), (3, 8.0, 1 / 12),
+    )
+    rn = MathML.parse_str(root_str_sym(n))
+    drn = expand_derivatives(Differential(x)(rn))
+    @test Symbolics.value(substitute(drn, Dict(x => at); fold = Val(true))) ≈ expected
+    drn_fn = build_function(drn, x, expression = Val{false})
+    @test drn_fn(at) ≈ expected
+end
 
 str = "<apply><root/><ci>x</ci></apply>"
 @test isequal(MathML.parse_str(str), sqrt(x))

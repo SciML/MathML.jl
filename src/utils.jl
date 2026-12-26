@@ -124,20 +124,34 @@ function custom_root(x)
 end
 
 # Real n-th root; a negative radicand has a real root for odd integral degrees.
+# Degrees that are not plain reals (e.g. dual numbers) keep their own type so that
+# derivatives with respect to the degree propagate.
+const _PlainReal = Union{Integer, Rational, AbstractFloat}
+
 function _nth_root(degree::Real, radicand::Real)
     iszero(degree) && throw(DomainError(degree, "the degree of a root must be nonzero"))
-    degree == 3 && return cbrt(radicand)
-    index = inv(oftype(float(radicand), degree))
-    if radicand < 0 && isfinite(degree) && isinteger(degree) && isodd(Integer(degree))
-        return -(abs(radicand)^index)
+    degree isa _PlainReal || return radicand^inv(degree)
+    T = float(typeof(radicand))
+    degree isa BigFloat && (T = promote_type(T, BigFloat))
+    degree == 3 && return cbrt(convert(T, radicand))
+    index = degree isa BigFloat ? inv(degree) : inv(oftype(float(radicand), degree))
+    if radicand < 0 && isfinite(degree) && isinteger(degree) &&
+            (degree isa AbstractFloat ? abs(degree) < maxintfloat(degree) : true) &&
+            isodd(Integer(degree))
+        return -(abs(float(radicand))^index)
     end
     return radicand^index
 end
-_nth_root(degree::Number, radicand::Number) = radicand^inv(degree)
+function _nth_root(degree::Number, radicand::Number)
+    iszero(degree) && throw(DomainError(degree, "the degree of a root must be nonzero"))
+    return radicand^inv(degree)
+end
 
 Symbolics.@register_symbolic _nth_root(degree, radicand)
-Symbolics.@register_derivative _nth_root(degree, radicand) 2 _nth_root(degree, radicand) /
-    (degree * radicand)
+Symbolics.@register_derivative _nth_root(degree, radicand) 1 -_nth_root(degree, radicand) *
+    log(radicand) / (degree^2)
+Symbolics.@register_derivative _nth_root(degree, radicand) 2 inv(degree) /
+    (_nth_root(degree, radicand)^(degree - 1))
 
 "ensure theres only one independent variable, returns false if more than one iv"
 function check_ivs(node)
