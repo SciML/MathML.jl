@@ -121,12 +121,6 @@ function custom_root(x)
     return length(x) == 1 ? sqrt(x...) : Base.:^(x[2], x[1])
 end
 
-"ensure theres only one independent variable, returns false if more than one iv"
-function check_ivs(node)
-    x = findall("//x:bvar", node, ["x" => MathML.mathml_ns])
-    return all(y -> y.content == x[1].content, x)
-end
-
 # conditional and rounding hacks
 H(x) = ifelse(x >= 0, one(x), zero(x))
 const ϵ = eps(Float64)
