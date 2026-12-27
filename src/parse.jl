@@ -25,7 +25,36 @@ julia> parse_node(xml\"<apply><plus/><cn>2</cn><cn>3</cn></apply>\")
 ```
 """
 function parse_node(node)
-    return tagmap[node.name](node)
+    name = nodename(node)
+    if name == "apply"
+        return parse_apply(node)
+    elseif name == "ci"
+        return parse_ci(node)
+    elseif name == "cn"
+        return parse_cn(node)
+    elseif name == "math" || name == "vector"
+        return [parse_node(e) for e in eachelement(node)]
+    elseif name == "bvar"
+        return parse_bvar(node)
+    elseif name == "degree"
+        return parse_node(firstelement(node))
+    elseif name == "piecewise"
+        return parse_piecewise(node)
+    elseif name == "pi"
+        return π
+    elseif name == "exponentiale"
+        return ℯ
+    elseif name == "notanumber"
+        return NaN
+    elseif name == "infinity"
+        return Inf
+    elseif name == "true"
+        return true
+    elseif name == "false"
+        return false
+    else
+        return tagmap[name](node)
+    end
 end
 
 """
@@ -106,12 +135,20 @@ julia> parse_cn(xml\"<cn>2.5</cn>\")
 ```
 """
 function parse_cn(node)
-    return if haskey(node, "type") && !isempty(elements(node))
+    return if haskey(node, "type") && haselement(node)
         parse_cn_w_sep(node)
     else
         # Float64(Meta.parse(node.content))
         parse(Float64, node.content) # convert to Float64 for CellML compatibility
     end
+end
+
+function _parse_cn_part(s::AbstractString)
+    v = tryparse(Int, s)
+    v !== nothing && return v
+    v = tryparse(Float64, s)
+    v !== nothing && return v
+    return Meta.parse(s)
 end
 
 """
@@ -122,11 +159,22 @@ parse a <cn type=".."> node
 where type ∈ ["e-notation", "rational", "complex-cartesian", "complex-polar"]
 """
 function parse_cn_w_sep(node)
-    # node = clean_attributes(node)
-    # txts = findall("text()", node)
-    txts = [n for n in eachnode(node) if istext(n)]
-    length(txts) != 2 && error("stop, collaborate, and listen!, problem with <cn>")
-    x1, x2 = map(x -> Meta.parse(x.content), txts)
+    t1 = nothing
+    t2 = nothing
+    count = 0
+    for n in eachnode(node)
+        if istext(n)
+            count += 1
+            if count == 1
+                t1 = n
+            elseif count == 2
+                t2 = n
+            end
+        end
+    end
+    count != 2 && error("stop, collaborate, and listen!, problem with <cn>")
+    x1 = _parse_cn_part(t1.content)
+    x2 = _parse_cn_part(t2.content)
     t = node["type"]
     return if t == "e-notation"
         x1 * exp10(x2)
@@ -194,27 +242,26 @@ julia> parse_piecewise(xml\"<piecewise><piece><cn>1</cn><apply><gt/><cn>2</cn><c
 ```
 """
 function parse_piecewise(node)
-    ns = elements(node)
-    pieces = filter(x -> nodename(x) == "piece", ns)
-    others = filter(x -> nodename(x) == "otherwise", ns)
-
-    if length(others) > 0
-        otherwise = parse_node(firstelement(others[1]))
-    else
-        otherwise = 0.0
+    pieces = typeof(node)[]
+    otherwise = 0.0
+    has_other = false
+    for e in eachelement(node)
+        nm = nodename(e)
+        if nm == "piece"
+            push!(pieces, e)
+        elseif nm == "otherwise" && !has_other
+            otherwise = parse_node(firstelement(e))
+            has_other = true
+        end
     end
-
-    return process_pieces(pieces, otherwise)
-end
-
-function process_pieces(pieces, otherwise)
-    node = pieces[1]
-    c = parse_node.(elements(node))
-    return ifelse(
-        c[2] > 0.5, c[1],
-        length(pieces) == 1 ? otherwise :
-            process_pieces(pieces[2:end], otherwise)
-    )
+    res = otherwise
+    for i in length(pieces):-1:1
+        p = pieces[i]
+        e1 = firstelement(p)
+        e2 = nextelement(e1)
+        res = ifelse(parse_node(e2) > 0.5, parse_node(e1), res)
+    end
+    return res
 end
 
 """
@@ -243,14 +290,60 @@ julia> parse_apply(xml\"<apply><times/><cn>3</cn><cn>4</cn></apply>\")
 ```
 """
 function parse_apply(node)
-    node.name != "apply" &&
+    nodename(node) != "apply" &&
         error("calling parse_apply requires the name of the element to be `apply`")
-    elms = elements(node)
-    cs = parse_node.(elms[2:end])
-    if elms[1].name == "piecewise"
-        return parse_piecewise(elms[1])
+    op_node = firstelement(node)
+    op = nodename(op_node)
+    if op == "piecewise"
+        return parse_piecewise(op_node)
+    elseif op == "eq"
+        e1 = nextelement(op_node)
+        e2 = nextelement(e1)
+        return Symbolics.:~(parse_node(e1), parse_node(e2))
+    elseif op == "times" || op == "and"
+        e = nextelement(op_node)
+        acc = parse_node(e)
+        while hasnextelement(e)
+            e = nextelement(e)
+            acc = acc * parse_node(e)
+        end
+        return acc
+    elseif op == "plus"
+        e = nextelement(op_node)
+        acc = parse_node(e)
+        while hasnextelement(e)
+            e = nextelement(e)
+            acc = acc + parse_node(e)
+        end
+        return acc
+    elseif op == "minus"
+        e1 = nextelement(op_node)
+        if !hasnextelement(e1)
+            return -parse_node(e1)
+        end
+        return parse_node(e1) - parse_node(nextelement(e1))
+    elseif op == "divide"
+        e1 = nextelement(op_node)
+        e2 = nextelement(e1)
+        return parse_node(e1) / parse_node(e2)
+    elseif op == "power"
+        e1 = nextelement(op_node)
+        e2 = nextelement(e1)
+        return parse_node(e1)^parse_node(e2)
+    elseif op == "ln"
+        return log(parse_node(nextelement(op_node)))
+    elseif op == "exp"
+        return exp(parse_node(nextelement(op_node)))
+    elseif op == "sin"
+        return sin(parse_node(nextelement(op_node)))
+    elseif op == "cos"
+        return cos(parse_node(nextelement(op_node)))
+    else
+        f = applymap[op]
+        elms = elements(node)
+        cs = [parse_node(elms[i]) for i in 2:length(elms)]
+        return f(cs)
     end
-    return applymap[elms[1].name](cs)
 end
 
 """
@@ -274,8 +367,15 @@ julia> parse_bvar(xml\"<bvar><ci>x</ci><degree><cn>2</cn></degree></bvar>\")
 ```
 """
 function parse_bvar(node)
-    es = elements(node)
-    return length(es) == 1 ? (parse_node(es[1]), 1) : Tuple(parse_node.(es))
+    e1 = firstelement(node)
+    if !hasnextelement(e1)
+        return (parse_node(e1), 1)
+    end
+    e2 = nextelement(e1)
+    if !hasnextelement(e2)
+        return (parse_node(e1), parse_node(e2))
+    end
+    return Tuple(parse_node(e) for e in eachelement(node))
 end
 
 """

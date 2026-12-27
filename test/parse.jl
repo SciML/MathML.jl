@@ -29,6 +29,9 @@ str = """<cn type="rational">22<sep/>7</cn>"""
 str = """<cn type="e-notation">5<sep/>2</cn>"""
 @test isequal(MathML.parse_str(str), 500)
 
+str = """<cn type="e-notation"> 1.7 <sep/> -3 </cn>"""
+@test MathML.parse_str(str) ≈ 0.0017
+
 str = """<cn type="complex-polar"> 2 <sep/> 3.1415 </cn>"""
 @test isapprox(MathML.parse_str(str), Complex(-2, 0), atol = 1.0e-3)
 
@@ -85,6 +88,38 @@ str = """
         ifelse(1.0 - t >= 0, 1, 0) > 0.5,
         x * (y + a * z) * ((1.0 - (b * z))^-1),
         x * y
+    )
+)
+
+# multi-piece piecewise (with and without <otherwise>)
+str = """
+<piecewise>
+  <piece><cn>1</cn><apply><lt/><ci>x</ci><cn>0</cn></apply></piece>
+  <piece><cn>2</cn><apply><gt/><ci>x</ci><cn>1</cn></apply></piece>
+  <otherwise><cn>3</cn></otherwise>
+</piecewise>
+"""
+@test isequal(
+    MathML.parse_str(str),
+    ifelse(
+        MathML.H(0.0 - x - MathML.ϵ) > 0.5,
+        1.0,
+        ifelse(MathML.H(x - 1.0 - MathML.ϵ) > 0.5, 2.0, 3.0)
+    )
+)
+
+str = """
+<piecewise>
+  <piece><cn>1</cn><apply><lt/><ci>x</ci><cn>0</cn></apply></piece>
+  <piece><cn>2</cn><apply><gt/><ci>x</ci><cn>1</cn></apply></piece>
+</piecewise>
+"""
+@test isequal(
+    MathML.parse_str(str),
+    ifelse(
+        MathML.H(0.0 - x - MathML.ϵ) > 0.5,
+        1.0,
+        ifelse(MathML.H(x - 1.0 - MathML.ϵ) > 0.5, 2.0, 0.0)
     )
 )
 
