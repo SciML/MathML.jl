@@ -26,6 +26,12 @@ str = "<apply><compose/><ci>x</ci><ci>y</ci><ci>z</ci></apply>"
 str = """<cn type="rational">22<sep/>7</cn>"""
 @test isequal(MathML.parse_str(str), 22 // 7)
 
+str = """<cn type="rational">2147483648<sep/>3</cn>"""
+@test isequal(MathML.parse_str(str), Int64(2147483648) // 3)
+
+str = """<cn type="rational">1<sep/>2147483648</cn>"""
+@test isequal(MathML.parse_str(str), 1 // Int64(2147483648))
+
 str = """<cn type="e-notation">5<sep/>2</cn>"""
 @test isequal(MathML.parse_str(str), 500)
 
@@ -122,6 +128,30 @@ str = """
         ifelse(MathML.H(x - 1.0 - MathML.ϵ) > 0.5, 2.0, 0.0)
     )
 )
+
+# zero-piece piecewise
+@test isequal(MathML.parse_str("<piecewise><otherwise><cn>7</cn></otherwise></piecewise>"), 7.0)
+@test isequal(MathML.parse_str("<piecewise/>"), 0.0)
+
+# n-ary numeric times preserves pairwise prod (no premature intermediate overflow)
+factors = vcat(
+    fill(4.0, 384), fill(1.0, 640), fill(4.0, 256), fill(0.25, 640), fill(1.0, 128)
+)
+times_xml = "<apply><times/>" * join("<cn>$v</cn>" for v in factors) * "</apply>"
+@test MathML.parse_str(times_xml) == 1.0
+
+# fixed-arity fast paths reject surplus operands identically to applymap
+@test MathML.parse_str("<apply><sin/><cn>0</cn></apply>") == 0.0
+@test_throws MethodError MathML.parse_str("<apply><sin/><cn>0</cn><cn>1</cn></apply>")
+@test isequal(MathML.parse_str("<apply><eq/><ci>x</ci><ci>y</ci></apply>"), x ~ y)
+@test_throws MethodError MathML.parse_str("<apply><eq/><ci>x</ci><ci>y</ci><ci>z</ci></apply>")
+@test_throws MethodError MathML.parse_str("<apply><minus/><cn>1</cn><cn>2</cn><cn>3</cn></apply>")
+
+# wide symbolic plus and and use batched variadic construction
+wide_vars = [(@variables $(Symbol("w_", i)))[1] for i in 1:512]
+wide_cis = join("<ci>w_$i</ci>" for i in 1:512)
+@test isequal(MathML.parse_str("<apply><plus/>$wide_cis</apply>"), +(wide_vars...))
+@test isequal(MathML.parse_str("<apply><and/>$wide_cis</apply>"), *(wide_vars...))
 
 # factorial
 str = "<apply><factorial/><ci>x</ci></apply>"

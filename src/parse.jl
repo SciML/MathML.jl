@@ -146,8 +146,12 @@ end
 function _parse_cn_part(s::AbstractString)
     v = tryparse(Int, s)
     v !== nothing && return v
-    v = tryparse(Float64, s)
-    v !== nothing && return v
+    v64 = tryparse(Int64, s)
+    v64 !== nothing && return v64
+    if occursin('.', s) || occursin('e', s) || occursin('E', s)
+        vf = tryparse(Float64, s)
+        vf !== nothing && return vf
+    end
     return Meta.parse(s)
 end
 
@@ -294,56 +298,46 @@ function parse_apply(node)
         error("calling parse_apply requires the name of the element to be `apply`")
     op_node = firstelement(node)
     op = nodename(op_node)
-    if op == "piecewise"
+    if op == "piecewise" && !hasnextelement(op_node)
         return parse_piecewise(op_node)
-    elseif op == "eq"
-        e1 = nextelement(op_node)
-        e2 = nextelement(e1)
-        return Symbolics.:~(parse_node(e1), parse_node(e2))
-    elseif op == "times" || op == "and"
-        e = nextelement(op_node)
-        acc = parse_node(e)
-        while hasnextelement(e)
-            e = nextelement(e)
-            acc = acc * parse_node(e)
-        end
-        return acc
-    elseif op == "plus"
-        e = nextelement(op_node)
-        acc = parse_node(e)
-        while hasnextelement(e)
-            e = nextelement(e)
-            acc = acc + parse_node(e)
-        end
-        return acc
-    elseif op == "minus"
+    end
+    if hasnextelement(op_node)
         e1 = nextelement(op_node)
         if !hasnextelement(e1)
-            return -parse_node(e1)
+            if op == "minus"
+                return -parse_node(e1)
+            elseif op == "ln"
+                return log(parse_node(e1))
+            elseif op == "exp"
+                return exp(parse_node(e1))
+            elseif op == "sin"
+                return sin(parse_node(e1))
+            elseif op == "cos"
+                return cos(parse_node(e1))
+            end
+        else
+            e2 = nextelement(e1)
+            if !hasnextelement(e2)
+                if op == "eq"
+                    return Symbolics.:~(parse_node(e1), parse_node(e2))
+                elseif op == "times" || op == "and"
+                    return parse_node(e1) * parse_node(e2)
+                elseif op == "plus"
+                    return parse_node(e1) + parse_node(e2)
+                elseif op == "minus"
+                    return parse_node(e1) - parse_node(e2)
+                elseif op == "divide"
+                    return parse_node(e1) / parse_node(e2)
+                elseif op == "power"
+                    return parse_node(e1)^parse_node(e2)
+                end
+            end
         end
-        return parse_node(e1) - parse_node(nextelement(e1))
-    elseif op == "divide"
-        e1 = nextelement(op_node)
-        e2 = nextelement(e1)
-        return parse_node(e1) / parse_node(e2)
-    elseif op == "power"
-        e1 = nextelement(op_node)
-        e2 = nextelement(e1)
-        return parse_node(e1)^parse_node(e2)
-    elseif op == "ln"
-        return log(parse_node(nextelement(op_node)))
-    elseif op == "exp"
-        return exp(parse_node(nextelement(op_node)))
-    elseif op == "sin"
-        return sin(parse_node(nextelement(op_node)))
-    elseif op == "cos"
-        return cos(parse_node(nextelement(op_node)))
-    else
-        f = applymap[op]
-        elms = elements(node)
-        cs = [parse_node(elms[i]) for i in 2:length(elms)]
-        return f(cs)
     end
+    f = applymap[op]
+    elms = elements(node)
+    cs = [parse_node(elms[i]) for i in 2:length(elms)]
+    return f(cs)
 end
 
 """
