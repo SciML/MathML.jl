@@ -1,6 +1,6 @@
 # need to check the arities
 # units handling??
-applymap = Dict{String, Function}(
+const applymap = Dict{String, Function}(
     # eq sometimes needs to be ~ and sometimes needs to be =, not sure what the soln is
     "eq" => x -> Symbolics.:~(x...), # arity 2,
     "times" => Base.prod, # arity 2, but prod fine
@@ -99,7 +99,7 @@ applymap = Dict{String, Function}(
     "cn" => parse_diff    # "apply" => x -> parse_apply(x) # this wont work because we pass the name which is string
 )
 
-tagmap = Dict{String, Function}(
+const tagmap = Dict{String, Function}(
     "cn" => parse_cn,
     "ci" => parse_ci,
     "degree" => x -> parse_node(x.firstelement), # won't work for all cases

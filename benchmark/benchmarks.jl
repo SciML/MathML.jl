@@ -33,8 +33,17 @@ str_eq = """
 # Parsing
 # =============================================================================
 
+str_wide_plus_512 = "<apply><plus/>" * join("<ci>x_$i</ci>" for i in 1:512) * "</apply>"
+str_wide_plus_1024 = "<apply><plus/>" * join("<ci>x_$i</ci>" for i in 1:1024) * "</apply>"
+str_wide_and_512 = "<apply><and/>" * join("<ci>x_$i</ci>" for i in 1:512) * "</apply>"
+str_wide_and_1024 = "<apply><and/>" * join("<ci>x_$i</ci>" for i in 1:1024) * "</apply>"
+
 SUITE["parse"] = BenchmarkGroup()
 
 SUITE["parse"]["apply"] = @benchmarkable MathML.parse_str($str_apply)
 SUITE["parse"]["nested"] = @benchmarkable MathML.parse_str($str_nested)
 SUITE["parse"]["equation"] = @benchmarkable MathML.parse_str($str_eq)
+SUITE["parse"]["wide_plus_512"] = @benchmarkable MathML.parse_str($str_wide_plus_512)
+SUITE["parse"]["wide_plus_1024"] = @benchmarkable MathML.parse_str($str_wide_plus_1024)
+SUITE["parse"]["wide_and_512"] = @benchmarkable MathML.parse_str($str_wide_and_512)
+SUITE["parse"]["wide_and_1024"] = @benchmarkable MathML.parse_str($str_wide_and_1024)

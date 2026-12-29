@@ -4,8 +4,9 @@ $(DocStringExtensions.README)
 module MathML
 using DocStringExtensions: DocStringExtensions
 
-using EzXML: EzXML, ElementNode, TextNode, eachnode, elements, firstelement,
-    istext, link!, nodename, parsexml, readxml, setnodename!
+using EzXML: EzXML, ElementNode, TextNode, eachelement, eachnode, elements,
+    firstelement, haselement, hasnextelement, istext, link!, nextelement, nodename,
+    parsexml, readxml, setnodename!
 using Symbolics: Symbolics, @variables, Differential, Num, build_function
 using Statistics: Statistics
 import SpecialFunctions
