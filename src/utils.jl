@@ -26,7 +26,16 @@ julia> mathml_to_nums(parsexml("<math xmlns='http://www.w3.org/1998/Math/MathML'
 function mathml_to_nums(input)
     node = _mathml_root(input)
     cis = findall("//x:ci", node, ["x" => mathml_ns])
-    return unique(parse_ci.(cis))
+    seen = Set{Symbol}()
+    nums = Num[]
+    for ci in cis
+        c = Symbol(string(strip(ci.content)))
+        if !(c in seen)
+            push!(seen, c)
+            push!(nums, (@variables $c)[1])
+        end
+    end
+    return nums
 end
 
 """
@@ -158,5 +167,10 @@ H(x) = ifelse(x >= 0, one(x), zero(x))
 const ϵ = eps(Float64)
 frac(x) = 0.5 - atan(cot(π * x)) / π
 function heaviside_or(x)
-    return length(x) == 1 ? x[1] : x[1] + heaviside_or(x[2:end]) - x[1] * heaviside_or(x[2:end])
+    acc = x[end]
+    for i in (length(x) - 1):-1:1
+        xi = x[i]
+        acc = xi + acc - xi * acc
+    end
+    return acc
 end
